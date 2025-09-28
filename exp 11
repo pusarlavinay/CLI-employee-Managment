@@ -1,75 +1,117 @@
-import express from 'express';
-import { v4 as uuidv4 } from 'uuid';
+const express=require("express");
+//const express = require('express');
+//const bodyParser = require('body-parser');
+const mongoose = require('mongoose');
+//const app = express();
+const port = 3000;
+
 const app = express();
 app.use(express.json());
-const seats = new Map();
-for (let i = 1; i <= 10; i++) {
-seats.set(String(i), { state: 'available' });
+
+let cards = [
+{ id: 1, suit: 'hearts', value: 'ace', collection: 'standard' },
+{ id: 2, suit: 'spades', value: 'king', collection: 'vintage' }
+];
+
+function getConnection(){
+    mongoose.connect('mongodb://localhost:27017/Cards')
+  .then(() => console.log('MongoDB connected'))
+  .catch(err => console.error('MongoDB connection error:', err));
+
 }
-const LOCK_DURATION_MS = 60 * 1000;
-function clearLock(seat) {
-if (seat.lockTimeoutId) {
-clearTimeout(seat.lockTimeoutId);
-seat.lockTimeoutId = undefined;
-}
-delete seat.lockId;
-delete seat.lockedAt;
-seat.state = 'available';
-}
-app.get('/seats', (req, res) => {
-const result = {};
-for (const [id, seat] of seats.entries()) {
-result[id] = {
-state: seat.state,
-};
-}
-res.json(result);
+
+const cardSchema = new mongoose.Schema({
+    id:{
+        type:Number,
+        required:true,
+        unique:true
+    },
+    suit:{
+        type:String,
+        trim:true
+    },
+    value:{
+        type:String,
+        trim:true
+    },
+    collection:{
+        type:String,
+        trim:true
+    }
 });
-app.post('/lock/:id', (req, res) => {
-const id = String(req.params.id);
-const seat = seats.get(id);
-if (!seat) {
-return res.status(404).json({ message: `Seat ${id} does not exist.` });
+
+const Card=mongoose.model('Cards',cardSchema);
+
+function nextId(){
+    let x=cards.length+1;
+    return x;
 }
-if (seat.state === 'booked') {
-return res.status(400).json({ message: `Seat ${id} is already booked.` });
-}
-if (seat.state === 'locked') {
-return res.status(400).json({ message: `Seat ${id} is already locked.` });
-}
-seat.state = 'locked';
-seat.lockId = uuidv4();
-seat.lockedAt = Date.now();
-seat.lockTimeoutId = setTimeout(() => {
-// Only clear if still locked (it may have been booked)
-if (seat.state === 'locked') {
-clearLock(seat);
-console.log(`Auto-unlocked seat ${id} after timeout.`);
-}
-}, LOCK_DURATION_MS);
-return res.status(200).json({
-message: `Seat ${id} locked successfully. Confirm within 1 minute.`
+app.get('/api/cards', async (req, res) => {
+    //res.json(cards);
+    const cards = await Card.find();
+    res.json(cards);
 });
+
+app.get('/api/cards/:id', (req, res) => {
+    const card = cards.find(c => c.id === parseInt(req.params.id));
+    if (!card) return res.status(404).json({ error: 'Card not found' });
+    res.json(card);
 });
-app.post('/confirm/:id', (req, res) => {
-const id = String(req.params.id);
-const seat = seats.get(id);
-if (!seat) {
-return res.status(404).json({ message: `Seat ${id} does not exist.` });
-}
-if (seat.state !== 'locked') {
-return res.status(400).json({ message: 'Seat is not locked and cannot be booked' });
-}
-if (seat.lockTimeoutId) {
-clearTimeout(seat.lockTimeoutId);
-seat.lockTimeoutId = undefined;
-}
-seat.state = 'booked';
-delete seat.lockId;
-delete seat.lockedAt;
-return res.status(200).json({ message: `Seat ${id} booked successfully!` });
+
+ app.post('/api/cards', (req, res) => {
+    getConnection();
+    const { suit, value, collection } = req.body;
+    if (!suit || !value || !collection) {
+        return res.status(400).json({ error: 'Missing fields' });
+    }
+    const newcard = {
+    id: nextId(),
+    suit,
+    value,
+    collection
+    };
+
+    cards.push(newcard);
+    const newCard = new Card({
+        id:nextId(),
+        suit,
+        value,
+        collection
+    });
+
+    
+    try {
+        newCard.save();
+        res.json({"message":"Records saved"})
+    }
+    catch(err)
+    {
+        if (err.code === 11000) {
+            res.json({"message":"Error occured "});
+          } else {
+            res.json({"message":"Error occured please check"});
+          }
+    }
+    
+}); 
+
+app.put('/api/cards/:id', (req, res) => {
+    const card = cards.find(c => c.id === parseInt(req.params.id));
+    if (!card) return res.status(404).json({ error: 'Card not found' });
+    const { suit, value, collection } = req.body;
+    if (suit) card.suit = suit;
+    if (value) card.value = value;
+    if (collection) card.collection = collection;
+    res.json(card);
 });
-const PORT = 3000;
-app.listen(PORT, () => {
-console.log(`Seat-locking server listening on http://localhost:${PORT}`);
+
+app.delete('/api/cards/:id', (req, res) => {
+    const index = cards.findIndex(c => c.id === parseInt(req.params.id));
+    if (index === -1) return res.status(404).json({ error: 'Card not found' });
+    cards.splice(index, 1);
+    res.status(204).send();
 });
+
+// server 
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));  
